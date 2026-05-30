@@ -64,6 +64,34 @@ app.get("/tickets/open", (req, res) => {
     });
 });
 
+// get /tickets/details
+app.get("/tickets/details", (req, res) => {
+    const sql = "SELECT t.id, t.title, t.status, CONCAT(u1.first_name, ' ', u1.last_name) AS submitted_by, CONCAT(u2.first_name, ' ', u2.last_name) AS assigned_to, d.name AS department FROM tickets t JOIN users u1 ON t.submitted_by = u1.id LEFT JOIN users u2 ON t.assigned_to = u2.id JOIN departments d ON t.department_id = d.id ORDER BY t.created_at DESC";
+    db.query(sql, (error, results) => {
+        if (error) {
+            console.error("Error getting ticket details:", error);
+            return res.status(500).json({error: "Failed to get ticket details"});
+        }
+        res.json(results);
+    });
+});
+
+// get /tickets/:id/details
+app.get("/tickets/:id/details", (req, res) => {
+    const ticketId = req.params.id;
+    const sql = "SELECT t.id AS ticket_id, t.title, t.description, t.priority, t.status, t.created_at, CONCAT(u1.first_name, ' ', u1.last_name) AS submitted_by, CONCAT(u2.first_name, ' ', u2.last_name) AS assigned_to, d.name AS department FROM tickets t JOIN users u1 ON t.submitted_by  = u1.id LEFT JOIN users u2 ON t.assigned_to   = u2.id JOIN departments d ON t.department_id = d.id WHERE t.id = ?";
+    db.query(sql, [ticketId], (error, results) => {
+        if (error) {
+            console.error("Error getting ticket details", error);
+            return res.status(500).json({error: "Failed to get ticket details"});
+        }
+        if (results.length === 0) {
+            return res.status(404).json({error: "Ticket not found"});
+        }
+        res.json(results [0]);
+    });
+});
+
 // get route /tickets/:id
 app.get("/tickets/:id", (req, res) => {
     const ticketId = req.params.id;
@@ -224,6 +252,51 @@ app.post("/activity-logs", async (req, res) => {
         console.error("Error creating activity log:", error);
         res.status(500).json({error: "Failed to create activity log"});
     }
+});
+
+// POST /login
+app.post("/login", async (req, res) => {
+    const { email, password } = req.body;
+    if (!email || !password) {
+        return res.status(400).json({error: "Email and password are required"});
+    }
+    if (password.length < 8) {
+        return res.status(400).json({error: "Password must be at least 8 characters long"});
+    }
+    
+    const specialChar = /[!@#$%]/;
+    if (!specialChar.test(password)) {
+        return res.status(400).json({error: "Password must include at least one special character: !@#$%"});
+    }
+    
+    const sql = "SELECT * FROM users WHERE email = ?";
+    db.query(sql, [email], async (error, results) => {
+        if (error) {
+            console.error("Login query error:", error);
+            return res.status(500).json({error: "Something went wrong"});
+        }
+        if (results.length === 0) {
+            return res.status(401).json({error: "Invalid email or password"});
+        }
+        const user = results[0];
+        if (user.password !== password) {
+            return res.status(401).json({error: "Invalid email or password"});
+        }
+        try {
+            const mongoDb = getMongo();
+            await mongoDb.collection("activity_logs").insertOne({
+                action: "user_login",
+                user_id: user.id,
+                ticket_id: null,
+                details: `${user.first_name} ${user.last_name} logged in as ${user.role}`,
+                timestamp: new Date()
+            });
+        }
+        catch (mongoError) {
+            console.error("Failed to log login activity:", mongoError);
+        }
+        res.status(200).json({ message: "Login successful", first_name: user.first_name, last_name: user.last_name, role: user.role, user_id: user.id});
+    });
 });
 
 async function startServer() {
